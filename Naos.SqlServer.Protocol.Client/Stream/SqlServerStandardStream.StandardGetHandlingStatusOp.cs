@@ -55,7 +55,8 @@ namespace Naos.SqlServer.Protocol.Client
                 operation.Concern,
                 convertedRecordFilter,
                 currentHandlingStatuses,
-                handlingTagsCsv);
+                handlingTagsCsv,
+                operation.HandlingFilter.TagMatchStrategy);
 
             var sprocResult = sqlProtocol.Execute(op);
 

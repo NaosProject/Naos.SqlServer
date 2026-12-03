@@ -7,6 +7,8 @@
 namespace Naos.SqlServer.Protocol.Client.Test
 {
     using System;
+    using System.Collections.Generic;
+    using System.Globalization;
     using System.Linq;
     using FakeItEasy;
     using Naos.Database.Domain;
@@ -202,6 +204,63 @@ namespace Naos.SqlServer.Protocol.Client.Test
             // Assert
             actualFromCache.AsTest().Must().BeUnorderedEqualTo(new[] { tagA, tagB });
             actualFromDatabase.AsTest().Must().BeUnorderedEqualTo(new[] { tagA, tagB });
+        }
+
+        [Fact]
+        public static void GetHandlingStatuses___Should_match_handling_tags_using_RecordContainsAllQueryTags___When_HandlingTagMatchStrategy_parameter_is_not_passed()
+        {
+            // Arrange
+            var stream = BuildCreatedStream();
+
+            var sqlServerLocator = (SqlServerLocator)stream.ResourceLocatorProtocols.Execute(new GetAllResourceLocatorsOp()).Single();
+
+            var concern = "test-concern";
+
+            var tagA = new NamedValue<string>("tag-a", "value-a");
+            var tagB = new NamedValue<string>("tag-b", "value-b");
+
+            stream.PutWithId("id-1", A.Dummy<NamedResourceLocator>());
+            stream.PutWithId("id-2", A.Dummy<NamedResourceLocator>());
+
+            stream.Execute(new StandardTryHandleRecordOp(concern, new RecordFilter(internalRecordIds: new[] { 1L }), tags: new[] { tagA }));
+            stream.Execute(new StandardTryHandleRecordOp(concern, new RecordFilter(internalRecordIds: new[] { 2L }), tags: new[] { tagA, tagB }));
+
+            var handlingTagIdsCsv = string.Join(",", stream.GetIdsAddIfNecessaryTag(sqlServerLocator, new[] { tagA, tagB }));
+
+            var noRecordFilter = new RecordFilterConvertedForStoredProcedure(null, null, null, null, null, TagMatchStrategy.RecordContainsAllQueryTags, VersionMatchStrategy.Any, null);
+
+            var operationWithAny = StreamSchema.Sprocs.GetHandlingStatuses.BuildExecuteStoredProcedureOp(
+                stream.Name,
+                concern,
+                noRecordFilter,
+                null,
+                handlingTagIdsCsv,
+                TagMatchStrategy.RecordContainsAnyQueryTag);
+
+            // Simulates a client that predates the HandlingTagMatchStrategy parameter.
+            var operationWithoutHandlingTagMatchStrategy = new ExecuteStoredProcedureOp(
+                operationWithAny.Name,
+                operationWithAny.Parameters
+                    .Where(_ => _.Name != nameof(StreamSchema.Sprocs.GetHandlingStatuses.InputParamName.HandlingTagMatchStrategy))
+                    .ToList());
+
+            var sqlProtocol = stream.BuildSqlOperationsProtocol(sqlServerLocator);
+
+            IReadOnlyCollection<long> GetActual(ExecuteStoredProcedureOp operation) => sqlProtocol
+                .Execute(operation)
+                .OutputParameters[nameof(StreamSchema.Sprocs.GetHandlingStatuses.OutputParamName.RecordIdHandlingStatusXml)]
+                .GetValueOfType<string>()
+                .GetTagsFromXmlString()
+                .Select(_ => long.Parse(_.Name, CultureInfo.InvariantCulture))
+                .ToList();
+
+            // Act
+            var actualWithoutHandlingTagMatchStrategy = GetActual(operationWithoutHandlingTagMatchStrategy);
+            var actualWithAny = GetActual(operationWithAny);
+
+            // Assert
+            actualWithoutHandlingTagMatchStrategy.AsTest().Must().BeUnorderedEqualTo(new long[] { 2 });
+            actualWithAny.AsTest().Must().BeUnorderedEqualTo(new long[] { 1, 2 });
         }
     }
 }

@@ -72,6 +72,11 @@ namespace Naos.SqlServer.Domain
                     HandlingTagIdsToMatchCsv,
 
                     /// <summary>
+                    /// The <see cref="HandlingFilter.TagMatchStrategy"/>.
+                    /// </summary>
+                    HandlingTagMatchStrategy,
+
+                    /// <summary>
                     /// The <see cref="RecordFilter.TagMatchStrategy"/>.
                     /// </summary>
                     TagMatchStrategy,
@@ -106,13 +111,15 @@ namespace Naos.SqlServer.Domain
                 /// <param name="convertedRecordFilter">Converted form of <see cref="RecordFilter"/>.</param>
                 /// <param name="currentHandlingStatuses">Current handling statuses to match.</param>
                 /// <param name="handlingTagIdsCsv">Handling tag identifiers to filter on in CSV format.</param>
+                /// <param name="handlingTagMatchStrategy">The strategy to use for comparing handling tags.</param>
                 /// <returns>Operation to execute stored procedure.</returns>
                 public static ExecuteStoredProcedureOp BuildExecuteStoredProcedureOp(
                     string streamName,
                     string concern,
                     RecordFilterConvertedForStoredProcedure convertedRecordFilter,
                     IReadOnlyCollection<HandlingStatus> currentHandlingStatuses,
-                    string handlingTagIdsCsv)
+                    string handlingTagIdsCsv,
+                    TagMatchStrategy handlingTagMatchStrategy)
                 {
                     var sprocName = Invariant($"[{streamName}].[{nameof(GetHandlingStatuses)}]");
                     var currentStatusesCsv = currentHandlingStatuses?.Select(_ => _.ToString()).ToCsv();
@@ -151,6 +158,10 @@ namespace Naos.SqlServer.Domain
                             nameof(InputParamName.HandlingTagIdsToMatchCsv),
                             new StringSqlDataTypeRepresentation(false, StringSqlDataTypeRepresentation.MaxNonUnicodeLengthConstant),
                             handlingTagIdsCsv),
+                        new InputParameterDefinition<string>(
+                            nameof(InputParamName.HandlingTagMatchStrategy),
+                            new StringSqlDataTypeRepresentation(false, 40),
+                            handlingTagMatchStrategy.ToString()),
                         new InputParameterDefinition<string>(
                             nameof(InputParamName.TagMatchStrategy),
                             new StringSqlDataTypeRepresentation(false, 40),
@@ -197,6 +208,7 @@ namespace Naos.SqlServer.Domain
  ,  @{InputParamName.TagIdsToMatchCsv} {new StringSqlDataTypeRepresentation(false, StringSqlDataTypeRepresentation.MaxNonUnicodeLengthConstant).DeclarationInSqlSyntax}
  ,  @{InputParamName.CurrentStatusesCsv} {new StringSqlDataTypeRepresentation(false, StringSqlDataTypeRepresentation.MaxNonUnicodeLengthConstant).DeclarationInSqlSyntax}
  ,  @{InputParamName.HandlingTagIdsToMatchCsv} {new StringSqlDataTypeRepresentation(false, StringSqlDataTypeRepresentation.MaxNonUnicodeLengthConstant).DeclarationInSqlSyntax}
+ ,  @{InputParamName.HandlingTagMatchStrategy} {new StringSqlDataTypeRepresentation(false, 40).DeclarationInSqlSyntax} = '{TagMatchStrategy.RecordContainsAllQueryTags}' -- defaulted so that clients that predate this parameter keep working
  ,  @{InputParamName.TagMatchStrategy} {new StringSqlDataTypeRepresentation(false, 40).DeclarationInSqlSyntax}
  ,  @{InputParamName.VersionMatchStrategy} {new StringSqlDataTypeRepresentation(false, 20).DeclarationInSqlSyntax}
  ,  @{InputParamName.DeprecatedIdEventTypeIdsCsv} {new StringSqlDataTypeRepresentation(false, StringSqlDataTypeRepresentation.MaxNonUnicodeLengthConstant).DeclarationInSqlSyntax}
@@ -216,6 +228,7 @@ BEGIN
     DECLARE @{LocalVariablePrefix}{InputParamName.TagIdsToMatchCsv} {new StringSqlDataTypeRepresentation(false, StringSqlDataTypeRepresentation.MaxNonUnicodeLengthConstant).DeclarationInSqlSyntax} = @{InputParamName.TagIdsToMatchCsv}
     DECLARE @{LocalVariablePrefix}{InputParamName.CurrentStatusesCsv} {new StringSqlDataTypeRepresentation(false, StringSqlDataTypeRepresentation.MaxNonUnicodeLengthConstant).DeclarationInSqlSyntax} = @{InputParamName.CurrentStatusesCsv}
     DECLARE @{LocalVariablePrefix}{InputParamName.HandlingTagIdsToMatchCsv} {new StringSqlDataTypeRepresentation(false, StringSqlDataTypeRepresentation.MaxNonUnicodeLengthConstant).DeclarationInSqlSyntax} = @{InputParamName.HandlingTagIdsToMatchCsv}
+    DECLARE @{LocalVariablePrefix}{InputParamName.HandlingTagMatchStrategy} {new StringSqlDataTypeRepresentation(false, 40).DeclarationInSqlSyntax} = @{InputParamName.HandlingTagMatchStrategy}
     DECLARE @{LocalVariablePrefix}{InputParamName.TagMatchStrategy} {new StringSqlDataTypeRepresentation(false, 40).DeclarationInSqlSyntax} = @{InputParamName.TagMatchStrategy}
     DECLARE @{LocalVariablePrefix}{InputParamName.VersionMatchStrategy} {new StringSqlDataTypeRepresentation(false, 20).DeclarationInSqlSyntax} = @{InputParamName.VersionMatchStrategy}
     DECLARE @{LocalVariablePrefix}{InputParamName.DeprecatedIdEventTypeIdsCsv} {new StringSqlDataTypeRepresentation(false, StringSqlDataTypeRepresentation.MaxNonUnicodeLengthConstant).DeclarationInSqlSyntax} = @{InputParamName.DeprecatedIdEventTypeIdsCsv}

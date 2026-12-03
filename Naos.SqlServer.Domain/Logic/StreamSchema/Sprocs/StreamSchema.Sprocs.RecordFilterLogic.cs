@@ -64,6 +64,12 @@ namespace Naos.SqlServer.Domain
                     Local_HandlingTagIdsToMatchCsv,
 
                     /// <summary>
+                    /// The <see cref="HandlingFilter.TagMatchStrategy"/>.
+                    /// </summary>
+                    [SuppressMessage("Microsoft.Naming", "CA1707:IdentifiersShouldNotContainUnderscores", Justification = "Required for local copies of stored procedure paramters.")]
+                    Local_HandlingTagMatchStrategy,
+
+                    /// <summary>
                     /// The <see cref="RecordFilter.TagMatchStrategy"/>.
                     /// </summary>
                     [SuppressMessage("Microsoft.Naming", "CA1707:IdentifiersShouldNotContainUnderscores", Justification = "Required for local copies of stored procedure paramters.")]
@@ -111,6 +117,7 @@ namespace Naos.SqlServer.Domain
                     const string recordTagIdsTable = "RecordTagIdsTable";
                     const string recordIdsMatchingTagsTable = "RecordIdsMatchingTagsTable";
                     const string handlingTagIdsTable = "HandlingTagIdsTable";
+                    const string recordIdsMatchingHandlingTagsTable = "RecordIdsMatchingHandlingTagsTable";
                     const string isRecordIdsToConsiderTableInitializedBit = "IsRecordIdsToConsiderTableInitialized";
                     var handlingTagMixIn = !includeHandlingTags
                         ? string.Empty
@@ -118,25 +125,66 @@ namespace Naos.SqlServer.Domain
                             $@"
     -----------------------------------------------------------------
     -- BEGIN APPLY HANDLING TAG FILTER
+    -- A record matches when at least one of its handling entries (for any concern) has tags that match
+    -- the handling tags per the handling tag match strategy.
     IF (@{InputParamName.Local_HandlingTagIdsToMatchCsv} IS NOT NULL)
     BEGIN
         DECLARE @{handlingTagIdsTable} TABLE([{Tables.Tag.Id.Name}] {new BigIntSqlDataTypeRepresentation().DeclarationInSqlSyntax} NOT NULL)
         INSERT INTO @{handlingTagIdsTable} ([{Tables.Tag.Id.Name}])
-        SELECT VALUE FROM STRING_SPLIT(@{InputParamName.Local_HandlingTagIdsToMatchCsv}, ',')
+        SELECT DISTINCT VALUE FROM STRING_SPLIT(@{InputParamName.Local_HandlingTagIdsToMatchCsv}, ',')
 
         DECLARE @HandlingTagCount INT
         SELECT @HandlingTagCount = COUNT([{Tables.Tag.Id.Name}]) FROM @{handlingTagIdsTable}
 
+        DECLARE @{recordIdsMatchingHandlingTagsTable} TABLE([{Tables.Record.Id.Name}] {Tables.Record.Id.SqlDataType.DeclarationInSqlSyntax} NOT NULL)
+        IF (@{InputParamName.Local_HandlingTagMatchStrategy} = '{TagMatchStrategy.RecordContainsAnyQueryTag}')
+        BEGIN
+            -- Handling entry has at least one of the query tags.
+            INSERT INTO @{recordIdsMatchingHandlingTagsTable} ([{Tables.Record.Id.Name}])
+            SELECT DISTINCT h.[{Tables.Handling.RecordId.Name}]
+            FROM [{streamName}].[{Tables.HandlingTag.Table.Name}] ht WITH (NOLOCK)
+            INNER JOIN @{handlingTagIdsTable} tids ON tids.[{Tables.Tag.Id.Name}] = ht.[{Tables.HandlingTag.TagId.Name}]
+            INNER JOIN [{streamName}].[{Tables.Handling.Table.Name}] h WITH (NOLOCK) ON h.[{Tables.Handling.Id.Name}] = ht.[{Tables.HandlingTag.HandlingId.Name}]
+        END
+        ELSE IF (@{InputParamName.Local_HandlingTagMatchStrategy} = '{TagMatchStrategy.RecordContainsAllQueryTags}')
+        BEGIN
+            -- Handling entry has every one of the query tags (extra tags on the handling entry are ignored).
+            INSERT INTO @{recordIdsMatchingHandlingTagsTable} ([{Tables.Record.Id.Name}])
+            SELECT DISTINCT h.[{Tables.Handling.RecordId.Name}]
+            FROM [{streamName}].[{Tables.HandlingTag.Table.Name}] ht WITH (NOLOCK)
+            INNER JOIN @{handlingTagIdsTable} tids ON tids.[{Tables.Tag.Id.Name}] = ht.[{Tables.HandlingTag.TagId.Name}]
+            INNER JOIN [{streamName}].[{Tables.Handling.Table.Name}] h WITH (NOLOCK) ON h.[{Tables.Handling.Id.Name}] = ht.[{Tables.HandlingTag.HandlingId.Name}]
+            GROUP BY h.[{Tables.Handling.Id.Name}], h.[{Tables.Handling.RecordId.Name}]
+            HAVING COUNT(DISTINCT ht.[{Tables.HandlingTag.TagId.Name}]) = @HandlingTagCount
+        END
+        ELSE IF (@{InputParamName.Local_HandlingTagMatchStrategy} = '{TagMatchStrategy.RecordContainsAllQueryTagsAndNoneOther}')
+        BEGIN
+            -- Handling entry has every one of the query tags and no other tags.
+            INSERT INTO @{recordIdsMatchingHandlingTagsTable} ([{Tables.Record.Id.Name}])
+            SELECT DISTINCT h.[{Tables.Handling.RecordId.Name}]
+            FROM [{streamName}].[{Tables.HandlingTag.Table.Name}] ht WITH (NOLOCK)
+            INNER JOIN @{handlingTagIdsTable} tids ON tids.[{Tables.Tag.Id.Name}] = ht.[{Tables.HandlingTag.TagId.Name}]
+            INNER JOIN [{streamName}].[{Tables.Handling.Table.Name}] h WITH (NOLOCK) ON h.[{Tables.Handling.Id.Name}] = ht.[{Tables.HandlingTag.HandlingId.Name}]
+            GROUP BY h.[{Tables.Handling.Id.Name}], h.[{Tables.Handling.RecordId.Name}]
+            HAVING COUNT(DISTINCT ht.[{Tables.HandlingTag.TagId.Name}]) = @HandlingTagCount
+               AND NOT EXISTS
+               (
+                   SELECT 1
+                   FROM [{streamName}].[{Tables.HandlingTag.Table.Name}] oht WITH (NOLOCK)
+                   WHERE oht.[{Tables.HandlingTag.HandlingId.Name}] = h.[{Tables.Handling.Id.Name}]
+                     AND oht.[{Tables.HandlingTag.TagId.Name}] NOT IN (SELECT [{Tables.Tag.Id.Name}] FROM @{handlingTagIdsTable})
+               )
+        END
+        ELSE
+        BEGIN
+            RAISERROR (15600,-1,-1, '{nameof(RecordFilterLogic)}.@{InputParamName.Local_HandlingTagMatchStrategy}')
+        END
+
         IF (@{isRecordIdsToConsiderTableInitializedBit} = 1)
         BEGIN
-          DELETE FROM @{recordIdsToConsiderTable} WHERE [{Tables.Record.Id.Name}] NOT IN
+            DELETE FROM @{recordIdsToConsiderTable} WHERE [{Tables.Record.Id.Name}] NOT IN
             (
-                SELECT DISTINCT h.[{Tables.Handling.RecordId.Name}] AS [{Tables.Record.Id.Name}]
-                FROM [{streamName}].[{Tables.HandlingTag.Table.Name}] ht WITH (NOLOCK)
-                INNER JOIN @{handlingTagIdsTable} tids ON tids.[{Tables.Tag.Id.Name}] = ht.[{Tables.HandlingTag.TagId.Name}]
-                INNER JOIN [{streamName}].[{Tables.Handling.Table.Name}] h WITH (NOLOCK) ON h.[{Tables.Handling.Id.Name}] = ht.[{Tables.HandlingTag.HandlingId.Name}]
-                GROUP BY h.[{Tables.Handling.Id.Name}], h.[{Tables.Handling.RecordId.Name}]
-                HAVING COUNT(h.[{Tables.Handling.RecordId.Name}]) = @HandlingTagCount
+                SELECT [{Tables.Record.Id.Name}] FROM @{recordIdsMatchingHandlingTagsTable}
             )
         END
         ELSE
@@ -144,12 +192,7 @@ namespace Naos.SqlServer.Domain
             SET @{isRecordIdsToConsiderTableInitializedBit} = 1
             INSERT INTO @{recordIdsToConsiderTable} ([{Tables.Record.Id.Name}])
             (
-                SELECT DISTINCT h.[{Tables.Handling.RecordId.Name}] AS [{Tables.Record.Id.Name}]
-                FROM [{streamName}].[{Tables.HandlingTag.Table.Name}] ht WITH (NOLOCK)
-                INNER JOIN @{handlingTagIdsTable} tids ON tids.[{Tables.Tag.Id.Name}] = ht.[{Tables.HandlingTag.TagId.Name}]
-                INNER JOIN [{streamName}].[{Tables.Handling.Table.Name}] h WITH (NOLOCK) ON h.[{Tables.Handling.Id.Name}] = ht.[{Tables.HandlingTag.HandlingId.Name}]
-                GROUP BY h.[{Tables.Handling.Id.Name}], h.[{Tables.Handling.RecordId.Name}]
-                HAVING COUNT(h.[{Tables.Handling.RecordId.Name}]) = @HandlingTagCount
+                SELECT [{Tables.Record.Id.Name}] FROM @{recordIdsMatchingHandlingTagsTable}
             )
         END
     END
