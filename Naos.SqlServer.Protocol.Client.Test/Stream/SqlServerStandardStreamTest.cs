@@ -1076,7 +1076,7 @@ namespace Naos.SqlServer.Protocol.Client.Test
 
             for (var idx = 1; idx <= 8; idx++)
             {
-                stream.PutWithId("id-" + idx, A.Dummy<NamedResourceLocator>());
+                stream.PutWithId("id-" + idx.ToStringInvariantPreferred(), A.Dummy<NamedResourceLocator>());
             }
 
             void HandleWithTags(long internalRecordId, params NamedValue<string>[] tags) => stream.Execute(
