@@ -450,7 +450,9 @@ BEGIN
 	  IF (@{OutputParamName.ExistingRecordIdsCsv} IS NOT NULL)
 	  BEGIN
 		-- must be a prune scenario to get here as this is checked above...
-		IF (@{existingIdsCount} >= (@{InputParamName.RecordRetentionCount} - 1))
+		-- RecordRetentionCount is the total number of records to retain, including the record that was just inserted,
+		-- so prune when the number of existing records exceeds RecordRetentionCount - 1 (a RecordRetentionCount of 0 behaves like 1).
+		IF (@{existingIdsCount} > (@{InputParamName.RecordRetentionCount} - 1))
 		BEGIN
 			-- have records to prune
 			INSERT INTO @{prunedIdsTable}
