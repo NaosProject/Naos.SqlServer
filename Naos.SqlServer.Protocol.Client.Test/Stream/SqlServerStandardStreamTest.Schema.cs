@@ -176,5 +176,32 @@ namespace Naos.SqlServer.Protocol.Client.Test
             actual.Id.AsTest().Must().BeEqualTo(expected.Id);
             actual.Field.AsTest().Must().BeEqualTo(expected.Field);
         }
+
+        [Fact]
+        public static void GetTagsByIds___Should_return_each_tag_once___When_tag_ids_contain_duplicates()
+        {
+            // Arrange
+            var stream = BuildCreatedStream();
+
+            var sqlServerLocator = (SqlServerLocator)stream.ResourceLocatorProtocols.Execute(new GetAllResourceLocatorsOp()).Single();
+
+            var tagA = new NamedValue<string>("tag-a", "value-a");
+            var tagB = new NamedValue<string>("tag-b", "value-b");
+
+            // Records put by older clients can have duplicate tag ids.
+            var tagIds = stream.GetIdsAddIfNecessaryTag(sqlServerLocator, new[] { tagA, tagB });
+            var duplicatedTagIds = tagIds.Concat(tagIds).ToList();
+
+            // A new instance of the same stream starts with an empty tag cache, so its lookups go to the database.
+            var streamWithEmptyTagCache = BuildCreatedStream(stream.Name);
+
+            // Act
+            var actualFromCache = stream.GetTagsByIds(sqlServerLocator, duplicatedTagIds);
+            var actualFromDatabase = streamWithEmptyTagCache.GetTagsByIds(sqlServerLocator, duplicatedTagIds);
+
+            // Assert
+            actualFromCache.AsTest().Must().BeUnorderedEqualTo(new[] { tagA, tagB });
+            actualFromDatabase.AsTest().Must().BeUnorderedEqualTo(new[] { tagA, tagB });
+        }
     }
 }

@@ -109,6 +109,7 @@ namespace Naos.SqlServer.Domain
                     bool includeRecordsToFilterCriteria)
                 {
                     const string recordTagIdsTable = "RecordTagIdsTable";
+                    const string recordIdsMatchingTagsTable = "RecordIdsMatchingTagsTable";
                     const string handlingTagIdsTable = "HandlingTagIdsTable";
                     const string isRecordIdsToConsiderTableInitializedBit = "IsRecordIdsToConsiderTableInitialized";
                     var handlingTagMixIn = !includeHandlingTags
@@ -475,30 +476,64 @@ namespace Naos.SqlServer.Domain
     BEGIN
         DECLARE @{recordTagIdsTable} TABLE([{Tables.Tag.Id.Name}] {new BigIntSqlDataTypeRepresentation().DeclarationInSqlSyntax} NOT NULL)
         INSERT INTO @{recordTagIdsTable} ([{Tables.Tag.Id.Name}])
-        SELECT VALUE FROM STRING_SPLIT(@{InputParamName.Local_TagIdsToMatchCsv}, ',')
+        SELECT DISTINCT VALUE FROM STRING_SPLIT(@{InputParamName.Local_TagIdsToMatchCsv}, ',')
         DECLARE @RecordTagCount INT
         SELECT @RecordTagCount = COUNT([{Tables.Tag.Id.Name}]) FROM @{recordTagIdsTable}
-        IF (@{isRecordIdsToConsiderTableInitializedBit} = 1)
+
+        DECLARE @{recordIdsMatchingTagsTable} TABLE([{Tables.Record.Id.Name}] {Tables.Record.Id.SqlDataType.DeclarationInSqlSyntax} NOT NULL)
+        IF (@{InputParamName.Local_TagMatchStrategy} = '{TagMatchStrategy.RecordContainsAnyQueryTag}')
         BEGIN
-          DELETE FROM @{recordIdsToConsiderTable} WHERE [{Tables.Record.Id.Name}] NOT IN
-          (
-            SELECT rt.[RecordId] AS [{Tables.Record.Id.Name}]
+            -- Record has at least one of the query tags.
+            INSERT INTO @{recordIdsMatchingTagsTable} ([{Tables.Record.Id.Name}])
+            SELECT DISTINCT rt.[{Tables.RecordTag.RecordId.Name}]
+            FROM [{streamName}].[{Tables.RecordTag.Table.Name}] rt WITH (NOLOCK)
+            INNER JOIN @{recordTagIdsTable} tids ON tids.[{Tables.Tag.Id.Name}] = rt.[{Tables.RecordTag.TagId.Name}]
+        END
+        ELSE IF (@{InputParamName.Local_TagMatchStrategy} = '{TagMatchStrategy.RecordContainsAllQueryTags}')
+        BEGIN
+            -- Record has every one of the query tags (extra tags on the record are ignored).
+            INSERT INTO @{recordIdsMatchingTagsTable} ([{Tables.Record.Id.Name}])
+            SELECT rt.[{Tables.RecordTag.RecordId.Name}]
             FROM [{streamName}].[{Tables.RecordTag.Table.Name}] rt WITH (NOLOCK)
             INNER JOIN @{recordTagIdsTable} tids ON tids.[{Tables.Tag.Id.Name}] = rt.[{Tables.RecordTag.TagId.Name}]
             GROUP BY rt.[{Tables.RecordTag.RecordId.Name}]
-            HAVING COUNT(rt.[{Tables.RecordTag.Id.Name}]) = @RecordTagCount
-          )
+            HAVING COUNT(DISTINCT rt.[{Tables.RecordTag.TagId.Name}]) = @RecordTagCount
+        END
+        ELSE IF (@{InputParamName.Local_TagMatchStrategy} = '{TagMatchStrategy.RecordContainsAllQueryTagsAndNoneOther}')
+        BEGIN
+            -- Record has every one of the query tags and no other tags.
+            INSERT INTO @{recordIdsMatchingTagsTable} ([{Tables.Record.Id.Name}])
+            SELECT rt.[{Tables.RecordTag.RecordId.Name}]
+            FROM [{streamName}].[{Tables.RecordTag.Table.Name}] rt WITH (NOLOCK)
+            INNER JOIN @{recordTagIdsTable} tids ON tids.[{Tables.Tag.Id.Name}] = rt.[{Tables.RecordTag.TagId.Name}]
+            GROUP BY rt.[{Tables.RecordTag.RecordId.Name}]
+            HAVING COUNT(DISTINCT rt.[{Tables.RecordTag.TagId.Name}]) = @RecordTagCount
+               AND NOT EXISTS
+               (
+                   SELECT 1
+                   FROM [{streamName}].[{Tables.RecordTag.Table.Name}] ort WITH (NOLOCK)
+                   WHERE ort.[{Tables.RecordTag.RecordId.Name}] = rt.[{Tables.RecordTag.RecordId.Name}]
+                     AND ort.[{Tables.RecordTag.TagId.Name}] NOT IN (SELECT [{Tables.Tag.Id.Name}] FROM @{recordTagIdsTable})
+               )
+        END
+        ELSE
+        BEGIN
+            RAISERROR (15600,-1,-1, '{nameof(RecordFilterLogic)}.@{InputParamName.Local_TagMatchStrategy}')
+        END
+
+        IF (@{isRecordIdsToConsiderTableInitializedBit} = 1)
+        BEGIN
+            DELETE FROM @{recordIdsToConsiderTable} WHERE [{Tables.Record.Id.Name}] NOT IN
+            (
+                SELECT [{Tables.Record.Id.Name}] FROM @{recordIdsMatchingTagsTable}
+            )
         END
         ELSE
         BEGIN
             SET @{isRecordIdsToConsiderTableInitializedBit} = 1
             INSERT INTO @{recordIdsToConsiderTable} ([{Tables.Record.Id.Name}])
             (
-                SELECT rt.[{Tables.RecordTag.RecordId.Name}] AS [{Tables.Record.Id.Name}]
-                FROM [{streamName}].[{Tables.RecordTag.Table.Name}] rt WITH (NOLOCK)
-                INNER JOIN @{recordTagIdsTable} tids ON tids.[{Tables.Tag.Id.Name}] = rt.[{Tables.RecordTag.TagId.Name}]
-                GROUP BY rt.[{Tables.RecordTag.RecordId.Name}]
-                HAVING COUNT(rt.[{Tables.RecordTag.Id.Name}]) = @RecordTagCount
+                SELECT [{Tables.Record.Id.Name}] FROM @{recordIdsMatchingTagsTable}
             )
         END
     END

@@ -47,10 +47,6 @@ namespace Naos.SqlServer.Protocol.Client
                 .MustForArg(nameof(recordFilter))
                 .BeElementIn(SupportedVersionMatchStrategies);
 
-            recordFilter.TagMatchStrategy
-                .MustForArg(Invariant($"{nameof(recordFilter)}.{nameof(recordFilter.TagMatchStrategy)}"))
-                .BeEqualTo(TagMatchStrategy.RecordContainsAllQueryTags, "Currently only supported tag strategy.");
-
             var internalRecordIdsCsv = !recordFilter.InternalRecordIds?.Any() ?? true
                 ? null
                 : recordFilter.InternalRecordIds

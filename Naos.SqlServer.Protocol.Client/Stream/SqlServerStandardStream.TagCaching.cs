@@ -40,7 +40,9 @@ namespace Naos.SqlServer.Protocol.Client
             var notOrderedResult = new List<long>();
             var remaining = new List<NamedValue<string>>();
 
-            foreach (var keyValuePair in tags)
+            // Tags are a set.  Duplicates would produce duplicate ids, and a duplicate tag that
+            // doesn't exist yet would be inserted twice by the sproc, violating the Tag table's unique index.
+            foreach (var keyValuePair in tags.Distinct())
             {
                 var found = this.tagKeyValueToIdMap.TryGetValue(keyValuePair, out var id);
                 if (found)
@@ -117,7 +119,9 @@ namespace Naos.SqlServer.Protocol.Client
             var result = new List<NamedValue<string>>();
             var remaining = new List<long>();
 
-            foreach (var id in tagIds)
+            // Tags are a set.  Records put by older clients can have duplicate tag ids; return each tag once,
+            // whether or not the ids are cached (the sproc used for uncached ids already returns each tag once).
+            foreach (var id in tagIds.Distinct())
             {
                 var found = this.tagIdToKeyValueMap.TryGetValue(id, out var keyValuePair);
                 if (found)
